@@ -1,0 +1,9 @@
+.cache
+*.o
+core
+bin/*
+compile_commands.json
+log.txt
+lib
+*.sqlite
+.DS_Store
