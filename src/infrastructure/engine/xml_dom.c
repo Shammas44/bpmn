@@ -1,23 +1,46 @@
-#include "dom.h"
-#include "process.h"
+#include "xml_dom.h"
 #include "sxml.h"
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define COUNT(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define BUFFER_MAXLEN 10024
+#define DOM_STACK_CAPACITY 64
 
-static XmlElement *dom_stack[DOM_STACK_CAPACITY];
-static int stack_ptr = 0;
-extern ProcessDefinition *g_process_definition;
+#define BLACK "\x1b[30m"
+#define RED "\x1b[31m"
+#define GREEN "\x1b[32m"
+#define YELLOW "\x1b[33m"
+#define BLUE "\x1b[34m"
+#define MAGENTA "\x1b[35m"
+#define CYAN "\x1b[36m"
+#define WHITE "\x1b[37m"
+#define RESET "\x1b[0m"
 
-void push_element(XmlElement *elem) {
+// static XmlElement *dom_stack[DOM_STACK_CAPACITY];
+// static int stack_ptr = 0;
+
+static XmlElement *create_element(const char *buffer, const sxmltok_t *token);
+static void free_element(XmlElement *elem);
+static void add_child(XmlElement *parent, XmlElement *child);
+static void print_element(XmlElement *elem, UINT indent, bool color);
+static void add_attribute(XmlElement *elem, const char *buffer,
+                          const sxmltok_t *name_tok,
+                          const sxmltok_t *value_tok);
+
+typedef struct Xdom {
+  XmlElement *root;
+  XmlElement *dom_stack[DOM_STACK_CAPACITY];
+  int stack_ptr;
+} Xdom;
+
+void xdom_push(Xdom *self, XmlElement *elem) {
   /*#region*/
-  if (stack_ptr < DOM_STACK_CAPACITY) {
-    dom_stack[stack_ptr++] = elem;
+  if (self->stack_ptr < DOM_STACK_CAPACITY) {
+    self->dom_stack[self->stack_ptr++] = elem;
   } else {
     fprintf(stderr, "DOM Stack Overflow! XML is too deep.\n");
     exit(EXIT_FAILURE);
@@ -25,18 +48,18 @@ void push_element(XmlElement *elem) {
   /*#endregion*/
 }
 
-XmlElement *pop_element() {
+XmlElement *xdom_pop(Xdom *self) {
   /*#region*/
-  if (stack_ptr > 0) {
-    return dom_stack[--stack_ptr];
+  if (self->stack_ptr > 0) {
+    return self->dom_stack[--self->stack_ptr];
   }
   return NULL;
   /*#endregion*/
 }
 
-XmlElement *peek_element() {
+XmlElement *xdom_peek(Xdom *self) {
   /*#region*/
-  return (stack_ptr > 0) ? dom_stack[stack_ptr - 1] : NULL;
+  return (self->stack_ptr > 0) ? self->dom_stack[self->stack_ptr - 1] : NULL;
   /*#endregion*/
 }
 
@@ -60,7 +83,7 @@ static char *token_to_string(const char *buffer, const sxmltok_t *token) {
 /**
  * Allocates and initializes a new XmlElement node.
  */
-XmlElement *create_element(const char *buffer, const sxmltok_t *token) {
+static XmlElement *create_element(const char *buffer, const sxmltok_t *token) {
   /*#region*/
   XmlElement *elem = (XmlElement *)calloc(1, sizeof(XmlElement));
   if (!elem) {
@@ -79,7 +102,7 @@ XmlElement *create_element(const char *buffer, const sxmltok_t *token) {
 /**
  * Adds a child element to the parent element.
  */
-void add_child(XmlElement *parent, XmlElement *child) {
+static void add_child(XmlElement *parent, XmlElement *child) {
   /*#region*/
   if (parent->num_children < MAX_CHILDREN_PER_ELEMENT) {
     parent->children[parent->num_children++] = child;
@@ -93,8 +116,9 @@ void add_child(XmlElement *parent, XmlElement *child) {
 /**
  * Adds attribute name/value pair to the current element.
  */
-void add_attribute(XmlElement *elem, const char *buffer,
-                   const sxmltok_t *name_tok, const sxmltok_t *value_tok) {
+static void add_attribute(XmlElement *elem, const char *buffer,
+                          const sxmltok_t *name_tok,
+                          const sxmltok_t *value_tok) {
   /*#region*/
   if (elem->num_attributes < MAX_ATTRIBUTES_PER_ELEMENT) {
     elem->attributes[elem->num_attributes].name =
@@ -109,43 +133,15 @@ void add_attribute(XmlElement *elem, const char *buffer,
 }
 
 /**
- * Frees all allocated memory for the DOM tree (recursive).
- */
-void free_dom_tree(XmlElement *elem) {
-  /*#region*/
-  if (!elem)
-    return;
-
-  // Free attributes
-  for (UINT i = 0; i < elem->num_attributes; i++) {
-    free(elem->attributes[i].name);
-    free(elem->attributes[i].value);
-  }
-
-  // Free children recursively
-  for (UINT i = 0; i < elem->num_children; i++) {
-    free_dom_tree(elem->children[i]);
-  }
-
-  // Free element name and content
-  free(elem->name);
-  free(elem->content);
-
-  // Free the element itself
-  free(elem);
-  /*#endregion*/
-}
-
-/**
  * Processes tokens to build the DOM tree.
  */
 static void build_dom_tree(const char *buffer, const sxmltok_t tokens[],
-                           UINT num_tokens, XmlElement **root) {
+                           UINT num_tokens, Xdom *dom) {
   /*#region*/
   UINT i;
   for (i = 0; i < num_tokens; i++) {
     const sxmltok_t *token = tokens + i;
-    XmlElement *current_parent = peek_element();
+    XmlElement *current_parent = xdom_peek(dom);
 
     switch (token->type) {
     case SXML_STARTTAG: {
@@ -166,17 +162,17 @@ static void build_dom_tree(const char *buffer, const sxmltok_t tokens[],
         add_child(current_parent, new_elem);
       } else {
         // This is the true root of the document
-        *root = new_elem;
+        dom->root = new_elem;
       }
 
       // 4. Push the new element onto the stack to become the current parent
-      push_element(new_elem);
+      xdom_push(dom, new_elem);
       break;
     }
 
     case SXML_ENDTAG: {
       // The current element is closed. Pop it from the stack.
-      pop_element();
+      xdom_pop(dom);
       // The new element on top of the stack becomes the active parent.
       break;
     }
@@ -215,7 +211,35 @@ static void build_dom_tree(const char *buffer, const sxmltok_t tokens[],
   /*#endregion*/
 }
 
-void print_dom_recursive(XmlElement *elem, UINT indent) {
+/**
+ * Frees all allocated memory for the DOM tree (recursive).
+ */
+static void free_element(XmlElement *elem) {
+  /*#region*/
+  if (!elem)
+    return;
+
+  // Free attributes
+  for (UINT i = 0; i < elem->num_attributes; i++) {
+    free(elem->attributes[i].name);
+    free(elem->attributes[i].value);
+  }
+
+  // Free children recursively
+  for (UINT i = 0; i < elem->num_children; i++) {
+    free_element(elem->children[i]);
+  }
+
+  // Free element name and content
+  free(elem->name);
+  free(elem->content);
+
+  // Free the element itself
+  free(elem);
+  /*#endregion*/
+}
+
+static void print_element(XmlElement *elem, UINT indent, bool color) {
   /*#region*/
   if (!elem)
     return;
@@ -225,11 +249,14 @@ void print_dom_recursive(XmlElement *elem, UINT indent) {
     printf("  ");
 
   // Print element name and attributes
-  printf("<%s", elem->name);
+  color ? printf("%s<%s%s", RED, elem->name, RESET) : printf("<%s", elem->name);
   for (UINT i = 0; i < elem->num_attributes; i++) {
-    printf(" %s='%s'", elem->attributes[i].name, elem->attributes[i].value);
+    color ? printf(" %s%s%s='%s%s%s'", BLUE, elem->attributes[i].name, RED,
+                   GREEN, elem->attributes[i].value, RED)
+          : printf(" %s='%s'", elem->attributes[i].name,
+                   elem->attributes[i].value);
   }
-  printf(">");
+  color ? printf("%s>%s", RED, RESET) : printf(">");
 
   // Check for text content
   if (elem->content && strlen(elem->content) > 0) {
@@ -241,7 +268,7 @@ void print_dom_recursive(XmlElement *elem, UINT indent) {
     printf("\n"); // Newline before children start
     // Print children recursively
     for (UINT i = 0; i < elem->num_children; i++) {
-      print_dom_recursive(elem->children[i], indent + 1);
+      print_element(elem->children[i], indent + 1, color);
     }
     // Print closing tag indentation
     for (UINT i = 0; i < indent; i++)
@@ -250,26 +277,37 @@ void print_dom_recursive(XmlElement *elem, UINT indent) {
 
   // Print closing tag (only if children were printed or no content was present)
   if (!elem->content || elem->num_children > 0) {
-    printf("</%s>\n", elem->name);
+    color ? printf("%s</%s>%s\n", RED, elem->name, RESET)
+          : printf("</%s>\n", elem->name);
   } else {
-    printf("</%s>\n",
-           elem->name); // Close on the same line if only text content
+
+    color ? printf("%s</%s>%s\n", RED, elem->name, RESET)
+          : printf("</%s>\n", elem->name);
   }
   /*#endregion*/
 }
 
-XmlElement *xmlToDom(char *filePath) {
+void xdom_free(Xdom *self) {
   /*#region*/
-  /* Use the sample XML string as the input buffer */
-  FILE *stream = fopen(filePath, "r");
-  char buffer[BUFFER_MAXLEN];
-  fread(&buffer, sizeof(char), BUFFER_MAXLEN, stream);
-  fclose(stream);
-  buffer[BUFFER_MAXLEN - 1] = '\0'; // Ensure termination
+  if (!self)
+    return free_element(self->root);
+  free(self);
+  /*#endregion*/
+}
+
+void xdom_print(Xdom *self, UINT indent, bool color) {
+  /*#region*/
+  if (!self || !self->root) {
+    printf("DOM is empty or invalid.\n");
+    return;
+  }
+  print_element(self->root, indent, color);
+  /*#endregion*/
+}
+
+Xdom *xdom_parse(char *buffer) {
+  /*#region*/
   UINT bufferlen = (UINT)strlen(buffer);
-
-  fclose(stream);
-
   /* Output token table */
   sxmltok_t tokens[128];
 
@@ -277,9 +315,12 @@ XmlElement *xmlToDom(char *filePath) {
   sxml_t parser;
   sxml_init(&parser);
 
-  XmlElement *root_element = NULL;
-
-  printf("--- Starting BPMN XML Parsing and DOM Construction ---\n");
+  Xdom *dom = (Xdom *)calloc(1, sizeof(Xdom));
+  if (!dom) {
+    perror("calloc failed for dom");
+    exit(EXIT_FAILURE);
+  }
+  // dom->stack_ptr = 0;
 
   /* 1. DOM Parsing */
   for (;;) {
@@ -288,14 +329,14 @@ XmlElement *xmlToDom(char *filePath) {
 
     if (err == SXML_SUCCESS) {
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, &root_element);
+        build_dom_tree(buffer, tokens, parser.ntokens, dom);
       }
       break;
     }
 
     switch (err) {
     case SXML_ERROR_TOKENSFULL: {
-      build_dom_tree(buffer, tokens, parser.ntokens, &root_element);
+      build_dom_tree(buffer, tokens, parser.ntokens, dom);
       parser.ntokens = 0;
       break;
     }
@@ -306,7 +347,7 @@ XmlElement *xmlToDom(char *filePath) {
               "for XML element/data near byte %d.\n",
               bufferlen, parser.bufferpos);
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, &root_element);
+        build_dom_tree(buffer, tokens, parser.ntokens, dom);
       }
       goto parsing_error;
     }
@@ -316,7 +357,7 @@ XmlElement *xmlToDom(char *filePath) {
               "Fatal Error: Invalid XML detected near byte %d. Aborting.\n",
               parser.bufferpos);
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, &root_element);
+        build_dom_tree(buffer, tokens, parser.ntokens, dom);
       }
       goto parsing_error;
     }
@@ -327,12 +368,17 @@ XmlElement *xmlToDom(char *filePath) {
     }
   }
 
-  printf("--- DOM Construction Complete ---\n");
-  return root_element;
+  return dom;
 parsing_error:
   fprintf(stderr,
           "\nParsing terminated due to error. Cleaning up partial DOM.\n");
-  free_dom_tree(root_element);
+  xdom_free(dom);
   return NULL;
+  /*#endregion*/
+}
+
+XmlElement *xdom_get_root(Xdom *self) {
+  /*#region*/
+  return self->root;
   /*#endregion*/
 }

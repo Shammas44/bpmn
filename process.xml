@@ -1,104 +1,100 @@
 <bpmn:definitions id="Definitions_OrderFulfillment" targetNamespace="http://bpmn.io/schema/bpmn">
   <bpmn:process id="Process_OrderFulfillment" isExecutable="true">
+
     <bpmn:startEvent id="Event_OrderReceived" name="Order Received">
       <bpmn:outgoing>Flow_1</bpmn:outgoing>
     </bpmn:startEvent>
 
-    <bpmn:task
-      id="Activity_ProcessPayment" name="Process Payment">
+    <bpmn:task id="Activity_ProcessPayment" name="Process Payment">
       <bpmn:incoming>Flow_1</bpmn:incoming>
       <bpmn:outgoing>Flow_2</bpmn:outgoing>
     </bpmn:task>
 
-    <bpmn:exclusiveGateway
-      id="Gateway_PaymentSuccessful" name="Payment Success?">
+    <bpmn:exclusiveGateway id="Gateway_PaymentSuccessful" name="Payment Success?">
       <bpmn:incoming>Flow_2</bpmn:incoming>
       <bpmn:outgoing>Flow_3_Yes</bpmn:outgoing>
       <bpmn:outgoing>Flow_4_No</bpmn:outgoing>
     </bpmn:exclusiveGateway>
 
-    <bpmn:task
-      id="Activity_ShipOrder" name="Ship Order">
+    <bpmn:task id="Activity_ShipOrder" name="Ship Order">
       <bpmn:incoming>Flow_3_Yes</bpmn:incoming>
       <bpmn:outgoing>Flow_5_Parallel</bpmn:outgoing>
     </bpmn:task>
 
-    <bpmn:task
-      id="Activity_SendCancellation" name="Send Cancellation">
+    <bpmn:task id="Activity_SendCancellation" name="Send Cancellation">
       <bpmn:incoming>Flow_4_No</bpmn:incoming>
       <bpmn:outgoing>Flow_6_End</bpmn:outgoing>
     </bpmn:task>
 
-    <bpmn:parallelGateway
-      id="Gateway_Parallel_Split" name="Fork">
+    <!-- PARALLEL SPLIT (FORK) -->
+    <bpmn:parallelGateway id="Gateway_Parallel_Split" name="Fork">
       <bpmn:incoming>Flow_5_Parallel</bpmn:incoming>
       <bpmn:outgoing>Flow_A_Status</bpmn:outgoing>
       <bpmn:outgoing>Flow_B_Notify</bpmn:outgoing>
     </bpmn:parallelGateway>
 
-    <bpmn:task
-      id="Activity_A_UpdateStatus" name="Update Status">
+    <!-- PARALLEL TASKS -->
+    <bpmn:task id="Activity_A_UpdateStatus" name="Update Status">
       <bpmn:incoming>Flow_A_Status</bpmn:incoming>
-      <bpmn:outgoing>Flow_A_End</bpmn:outgoing>
+      <bpmn:outgoing>Flow_A_Join</bpmn:outgoing>
     </bpmn:task>
 
-    <bpmn:task
-      id="Activity_B_NotifyCustomer" name="Notify Customer">
+    <bpmn:task id="Activity_B_NotifyCustomer" name="Notify Customer">
       <bpmn:incoming>Flow_B_Notify</bpmn:incoming>
-      <bpmn:outgoing>Flow_B_End</bpmn:outgoing>
+      <bpmn:outgoing>Flow_B_Join</bpmn:outgoing>
     </bpmn:task>
 
-    <bpmn:endEvent
-      id="Event_OrderComplete" name="Order Complete">
-      <bpmn:incoming>Flow_A_End</bpmn:incoming>
-    </bpmn:endEvent>
+    <!-- NEW: PARALLEL JOIN (MERGE) -->
+    <bpmn:parallelGateway id="Gateway_Parallel_Join" name="Join">
+      <bpmn:incoming>Flow_A_Join</bpmn:incoming>
+      <bpmn:incoming>Flow_B_Join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Final_Complete</bpmn:outgoing>
+    </bpmn:parallelGateway>
 
-    <bpmn:endEvent
-      id="Event_OrderCancelled" name="Order Cancelled">
+    <!-- FINAL END EVENT -->
+    <bpmn:endEvent id="Event_OrderComplete" name="Order Complete">
+      <bpmn:incoming>Flow_Final_Complete</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Event_OrderCancelled" name="Order Cancelled">
       <bpmn:incoming>Flow_6_End</bpmn:incoming>
     </bpmn:endEvent>
 
-    <bpmn:endEvent
-      id="Event_Parallel_End_2" name="Final Notify End">
-      <bpmn:incoming>Flow_B_End</bpmn:incoming>
-    </bpmn:endEvent>
-
-
     <!-- SEQUENCE FLOWS -->
-    <bpmn:sequenceFlow id="Flow_1"
-      sourceRef="Event_OrderReceived" targetRef="Activity_ProcessPayment" />
 
-    <bpmn:sequenceFlow
-      id="Flow_2" sourceRef="Activity_ProcessPayment" targetRef="Gateway_PaymentSuccessful" />
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Event_OrderReceived"
+      targetRef="Activity_ProcessPayment"></bpmn:sequenceFlow>
 
-    <bpmn:sequenceFlow
-      id="Flow_3_Yes" sourceRef="Gateway_PaymentSuccessful" targetRef="Activity_ShipOrder">
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Activity_ProcessPayment"
+      targetRef="Gateway_PaymentSuccessful"></bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_3_Yes" sourceRef="Gateway_PaymentSuccessful"
+      targetRef="Activity_ShipOrder">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">payment.status == "SUCCESS"</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
 
-    <bpmn:sequenceFlow
-      id="Flow_4_No" sourceRef="Gateway_PaymentSuccessful" targetRef="Activity_SendCancellation">
+    <bpmn:sequenceFlow id="Flow_4_No" sourceRef="Gateway_PaymentSuccessful"
+      targetRef="Activity_SendCancellation">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">payment.status == "FAILURE"</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
 
-    <!-- NEW PARALLEL FLOWS -->
-    <bpmn:sequenceFlow
-      id="Flow_5_Parallel" sourceRef="Activity_ShipOrder" targetRef="Gateway_Parallel_Split" />
+    <!-- SPLIT FLOWS -->
+    <bpmn:sequenceFlow id="Flow_5_Parallel" sourceRef="Activity_ShipOrder"
+      targetRef="Gateway_Parallel_Split"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_A_Status" sourceRef="Gateway_Parallel_Split"
+      targetRef="Activity_A_UpdateStatus"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_B_Notify" sourceRef="Gateway_Parallel_Split"
+      targetRef="Activity_B_NotifyCustomer"></bpmn:sequenceFlow>
 
-    <bpmn:sequenceFlow
-      id="Flow_A_Status" sourceRef="Gateway_Parallel_Split" targetRef="Activity_A_UpdateStatus" />
+    <!-- JOIN FLOWS -->
+    <bpmn:sequenceFlow id="Flow_A_Join" sourceRef="Activity_A_UpdateStatus"
+      targetRef="Gateway_Parallel_Join"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_B_Join" sourceRef="Activity_B_NotifyCustomer"
+      targetRef="Gateway_Parallel_Join"></bpmn:sequenceFlow>
 
-    <bpmn:sequenceFlow
-      id="Flow_B_Notify" sourceRef="Gateway_Parallel_Split" targetRef="Activity_B_NotifyCustomer" />
-
-    <bpmn:sequenceFlow
-      id="Flow_A_End" sourceRef="Activity_A_UpdateStatus" targetRef="Event_OrderComplete" />
-
-    <bpmn:sequenceFlow
-      id="Flow_B_End" sourceRef="Activity_B_NotifyCustomer" targetRef="Event_Parallel_End_2" />
-
-    <bpmn:sequenceFlow
-      id="Flow_6_End" sourceRef="Activity_SendCancellation" targetRef="Event_OrderCancelled" />
-
+    <!-- FINAL FLOW -->
+    <bpmn:sequenceFlow id="Flow_Final_Complete" sourceRef="Gateway_Parallel_Join"
+      targetRef="Event_OrderComplete"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_6_End" sourceRef="Activity_SendCancellation"
+      targetRef="Event_OrderCancelled"></bpmn:sequenceFlow>
   </bpmn:process>
 </bpmn:definitions>

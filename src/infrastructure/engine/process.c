@@ -1,13 +1,14 @@
 #include "process.h"
-#include "dom.h"
+#include "xml_dom.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 extern ProcessDefinition *g_process_definition;
-static int evaluate_condition(ProcessInstance *instance,
-                              const char *condition_expression);
+
+int evaluate_condition(ProcessInstance *instance,
+                       const char *condition_expression);
 /**
  * Helper: Safely retrieves an attribute value from an XmlElement.
  */
@@ -25,40 +26,9 @@ char *get_attribute_value(XmlElement *elem, const char *name) {
 }
 
 /**
- * Helper: Adds a token to the list of active nodes.
- */
-static void add_token(ProcessInstance *instance, const char *node_id) {
-  /*#region*/
-  if (instance->num_active_tokens < MAX_ACTIVE_TOKENS) {
-    instance->active_node_ids[instance->num_active_tokens++] = strdup(node_id);
-  } else {
-    fprintf(stderr, "Concurrency limit reached! Cannot add token for %s.\n",
-            node_id);
-  }
-  /*#endregion*/
-}
-
-/**
- * Helper: Removes a token at a given index and cleans up memory.
- */
-static void remove_token(ProcessInstance *instance, UINT index) {
-  /*#region*/
-  if (index < instance->num_active_tokens) {
-    free(instance->active_node_ids[index]);
-    // Shift remaining tokens left to fill the gap
-    for (UINT i = index; i < instance->num_active_tokens - 1; i++) {
-      instance->active_node_ids[i] = instance->active_node_ids[i + 1];
-    }
-    instance->num_active_tokens--;
-  }
-  /*#endregion*/
-}
-
-/**
  * Helper: Finds node by ID in the definition.
  */
-static ExecutableNode *find_node_by_id(ProcessDefinition *def,
-                                       const char *node_id) {
+ExecutableNode *find_node_by_id(ProcessDefinition *def, const char *node_id) {
   /*#region*/
   for (UINT i = 0; i < def->num_nodes; i++) {
     if (strcmp(def->nodes[i]->id, node_id) == 0) {
@@ -259,168 +229,34 @@ char *get_process_variable(ProcessInstance *instance, const char *key) {
 }
 
 /**
- * Starts a new process instance.
+ * Helper: Counts the number of incoming flows for a given node ID.
  */
-ProcessInstance *Engine_Start(ProcessDefinition *def) {
+UINT count_incoming_flows(ProcessDefinition *def, const char *node_id) {
   /*#region*/
-  if (!def || !def->start_node_id) {
-    fprintf(stderr, "Engine Error: Cannot start process. Definition or Start "
-                    "Node missing.\n");
-    return NULL;
+  UINT count = 0;
+  for (UINT i = 0; i < def->num_flows; i++) {
+    if (strcmp(def->flows[i]->target_ref, node_id) == 0) {
+      count++;
+    }
   }
-
-  ProcessInstance *instance =
-      (ProcessInstance *)calloc(1, sizeof(ProcessInstance));
-  if (!instance) {
-    perror("malloc instance");
-    return NULL;
-  }
-
-  instance->instance_id = rand() % 1000 + 100; // Generate a simple ID
-  instance->definition = def;
-  instance->status = strdup("RUNNING");
-  // Initial state: Start node is the first active token
-  add_token(instance, def->start_node_id);
-
-  printf("--> Engine: Instance #%d started. Initial Token: %s.\n",
-         instance->instance_id, instance->active_node_ids[0]);
-
-  return instance;
+  return count;
   /*#endregion*/
 }
 
 /**
- * Advances the process instance by one step (token movement).
- * This function now iterates through ALL active tokens.
- * It returns the number of tokens successfully processed (0 means stuck or
- * finished).
+ * Helper: Counts the number of active tokens currently sitting at a given node
+ * ID.
  */
-int Engine_Advance(ProcessInstance *instance) {
+UINT count_tokens_at_node(ProcessInstance *instance,
+                                 const char *node_id) {
   /*#region*/
-  if (strcmp(instance->status, "RUNNING") != 0) {
-    printf("Instance #%d is %s. Cannot advance.\n", instance->instance_id,
-           instance->status);
-    return 0;
-  }
-
-  // If there are no tokens, the process is likely complete (Simple Join Logic
-  // Check)
-  if (instance->num_active_tokens == 0) {
-    // This is where a complex JOIN check would go. For simplicity, we assume
-    // no active tokens means the process is finished/waiting for a start.
-    free(instance->status);
-    instance->status = strdup("COMPLETED");
-    printf("--> Engine: Process #%d finished successfully.\n",
-           instance->instance_id);
-    return 1;
-  }
-
-  int tokens_moved = 0;
-  UINT i = 0; // Use manual index for safe token removal
-
-  while (i < instance->num_active_tokens) {
-    const char *current_node_id = instance->active_node_ids[i];
-    ExecutableNode *current_node =
-        find_node_by_id(instance->definition, current_node_id);
-
-    if (!current_node) {
-      fprintf(
-          stderr,
-          "Engine Error: Token points to unknown Node ID %s. Removing token.\n",
-          current_node_id);
-      remove_token(instance, i);
-      continue; // Check the next token
-    }
-
-    printf("\n--> Executing Token at Node: %s (Type: %d)\n", current_node->name,
-           current_node->type);
-
-    if (current_node->type == NODE_END_EVENT) {
-      // Token reached an end event. Consume the token.
-      printf("  -> Token consumed at End Event.\n");
-      remove_token(instance, i);
-      tokens_moved++;
-      continue; // Check the next token
-    }
-
-    // Determine the next node(s)
-    SequenceFlow *next_flow = NULL;
-    UINT flows_to_follow = 0;
-
-    if (current_node->type == NODE_PARALLEL_GATEWAY) {
-      // PARALLEL SPLIT (FORK)
-      printf("  -> Gateway (Parallel Split): Forking execution.\n");
-      flows_to_follow = current_node->num_outgoing;
-
-    } else if (current_node->type == NODE_EXCLUSIVE_GATEWAY) {
-      // EXCLUSIVE GATEWAY (Decision)
-      for (UINT j = 0; j < current_node->num_outgoing; j++) {
-        SequenceFlow *flow = current_node->outgoing_flows[j];
-
-        if (flow->condition_expression &&
-            evaluate_condition(instance, flow->condition_expression)) {
-          next_flow = flow;
-          flows_to_follow = 1;
-          break;
-        } else if (!flow->condition_expression) {
-          // Default path (should only be one if others are conditional)
-          next_flow = flow;
-          flows_to_follow = 1;
-          // Do not break yet, let it check other conditional paths first
-          // (though this is simplified)
-        }
-      }
-      if (flows_to_follow == 0 && next_flow)
-        flows_to_follow = 1; // Pick the default if it was found
-
-    } else {
-      // Simple Task/Event (Sequential)
-      if (current_node->num_outgoing == 1) {
-        next_flow = current_node->outgoing_flows[0];
-        flows_to_follow = 1;
-      }
-    }
-
-    // --- Apply Transitions ---
-
-    if (flows_to_follow > 0) {
-      // 1. Consume the current token
-      remove_token(instance, i);
-      tokens_moved++;
-
-      if (current_node->type == NODE_PARALLEL_GATEWAY) {
-        // Add all outgoing tokens (Fork)
-        for (UINT j = 0; j < current_node->num_outgoing; j++) {
-          SequenceFlow *flow = current_node->outgoing_flows[j];
-          printf("  -> Spawning Token %u into Node ID: %s.\n", j + 1,
-                 flow->target_ref);
-          add_token(instance, flow->target_ref);
-        }
-      } else if (next_flow) {
-        // Add the single next token (Sequential or Exclusive)
-        printf("  -> Transition to Node ID: %s.\n", next_flow->target_ref);
-        add_token(instance, next_flow->target_ref);
-      }
-
-      // Do not increment i, as a token was removed and the list shifted.
-      continue;
-
-    } else {
-      // Stuck or waiting (No valid outgoing flow from Gateway, or waiting on a
-      // join)
-      i++; // Move to the next token
+  UINT count = 0;
+  for (UINT i = 0; i < instance->num_active_tokens; i++) {
+    if (strcmp(instance->active_node_ids[i], node_id) == 0) {
+      count++;
     }
   }
-
-  // After processing all tokens, check if we need to set status to COMPLETED
-  if (instance->num_active_tokens == 0 && tokens_moved > 0) {
-    free(instance->status);
-    instance->status = strdup("COMPLETED");
-    printf("\n--> Engine: Process #%d finished successfully.\n",
-           instance->instance_id);
-  }
-
-  return tokens_moved;
+  return count;
   /*#endregion*/
 }
 
