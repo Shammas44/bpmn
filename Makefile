@@ -43,8 +43,8 @@ TEST_SRC_FILES = $(wildcard $(TEST_DIR)/*.c)
 TEST_OBJS = $(patsubst $(TEST_DIR)/%.c,$(OBJ_DIR)/test_%.o,$(TEST_SRC_FILES))
 
 # --- External and Static Libraries ---
-USER_SHARED_LIBS_NAMES = logger sfix strat memd
-EXTRA_LIB_NAMES = crypto ssl sqlite3
+USER_SHARED_LIBS_NAMES = logger sfix strat memd json
+EXTRA_LIB_NAMES = crypto ssl sqlite3 microhttpd curl pq
 TEST_LIB_NAMES = criterion
 
 LINK_USER_SHARED_LIBS := $(patsubst %, -l%, $(USER_SHARED_LIBS_NAMES))

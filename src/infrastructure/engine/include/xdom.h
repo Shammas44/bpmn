@@ -1,22 +1,26 @@
 #ifndef _XML_DOM_H_INCLUDED
 #define _XML_DOM_H_INCLUDED
-#include "sxml.h"
 #include <stdbool.h>
-typedef unsigned UINT;
+#include "common.h"
+
+#define T Xdom
 
 // Maximum hardcoded array sizes for simplicity and C constraint environments
 #define MAX_ATTRIBUTES_PER_ELEMENT 16
 #define MAX_CHILDREN_PER_ELEMENT 32
+#define XDOM_ATTRIBUTE_NAME_LENGTH 32
+#define XDOM_ATTRIBUTE_VALUE_LENGTH 32
+#define XDOM_NAME_LENGTH 32
 
 // Structure for an XML Attribute (Name=Value pair)
 typedef struct {
-  char *name;
-  char *value;
+  char name[XDOM_ATTRIBUTE_NAME_LENGTH];
+  char value[XDOM_ATTRIBUTE_VALUE_LENGTH];
 } XmlAttribute;
 
 // Structure for an XML Element (a Node in the DOM Tree)
 typedef struct XmlElement {
-  char *name;
+  char name[XDOM_NAME_LENGTH];
   char *content; // Text content (character data)
 
   XmlAttribute attributes[MAX_ATTRIBUTES_PER_ELEMENT];
@@ -26,35 +30,24 @@ typedef struct XmlElement {
   UINT num_children;
 } XmlElement;
 
-// TODO: consider tranforming this into an opaque type
-typedef struct Xdom Xdom;
+typedef struct T T;
 
-/**
- * Push an XmlElement into the DOM internal stack
- */
-void xdom_push(Xdom *self, XmlElement *elem);
-/**
- * Pop an XmlElement from the DOM internal stack
- */
-XmlElement *xdom_pop(Xdom *self);
-/**
- * Peek an XmlElement from the DOM internal stack
- */
-XmlElement *xdom_peek(Xdom *self);
 /**
  * Parse an XML buffer into an XML DOM
  */
-Xdom *xdom_parse(char *buff);
+T *xdom_new(char *definition);
 /**
  * Print recursively an XML DOM
  */
-void xdom_print(Xdom *self, UINT indent, bool color);
+void xdom_print(T *self, UINT indent, bool color);
 /**
  * Free an XML DOM
  */
-void xdom_free(Xdom *self);
+void xdom_free(T *self);
 /**
  * Get an XML DOM root element
  */
-XmlElement *xdom_get_root(Xdom *self);
+XmlElement *xdom_get_root(T *self);
+
+#undef T
 #endif

@@ -1,7 +1,7 @@
-#include "xml_dom.h"
+#include "xdom.h"
 #include <criterion/criterion.h>
 
-#define T xml_dom
+#define T xdom
 #define BUFFER_MAXLEN 10024
 
 static void setup(void) {
@@ -49,7 +49,7 @@ Test(T, sample, .fini = teardown, .init = setup) {
             "  </bpmn:process>"
             "</bpmn:definitions>";
 
-  Xdom *dom = xdom_parse(b);
+  Xdom *dom = xdom_new(b);
   XmlElement *root = xdom_get_root(dom);
   XmlElement *node = root->children[0];
 
@@ -58,7 +58,6 @@ Test(T, sample, .fini = teardown, .init = setup) {
   checkAttribute(node, attributes, sizeof(attributes) / sizeof(XmlAttribute));
   cr_expect_eq(strcmp(node->attributes[0].name, "id"), 0);
   cr_expect_eq(strcmp(node->attributes[0].value, "test"), 0);
-  xdom_print(dom, 2, true);
-  return;
+  // xdom_print(dom, 2, true);
   /*#endregion*/
 }

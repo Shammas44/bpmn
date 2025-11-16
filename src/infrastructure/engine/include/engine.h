@@ -1,8 +1,8 @@
 #ifndef _ENGINE_H_INCLUDED
 #define _ENGINE_H_INCLUDED
-#include "process.h"
+#include "proins.h"
 
-ProcessInstance *Engine_Start(ProcessDefinition *def);
-int Engine_Advance(ProcessInstance *instance);
+Proins *engine_start(Prodef *def, size_t process_id);
+int engine_advance(Proins *instance);
 
 #endif

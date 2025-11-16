@@ -1,4 +1,4 @@
-#include "xml_dom.h"
+#include "xdom.h"
 #include "sxml.h"
 #include <assert.h>
 #include <stdbool.h>
@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define T Xdom
 #define COUNT(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define BUFFER_MAXLEN 10024
 #define DOM_STACK_CAPACITY 64
@@ -20,9 +21,15 @@
 #define WHITE "\x1b[37m"
 #define RESET "\x1b[0m"
 
-// static XmlElement *dom_stack[DOM_STACK_CAPACITY];
-// static int stack_ptr = 0;
+typedef struct T {
+  XmlElement *root;
+  XmlElement *dom_stack[DOM_STACK_CAPACITY];
+  int stack_ptr;
+} T;
 
+static void stack_push(T *self, XmlElement *elem);
+static XmlElement *stack_pop(T *self);
+static XmlElement *stack_peek(T *self);
 static XmlElement *create_element(const char *buffer, const sxmltok_t *token);
 static void free_element(XmlElement *elem);
 static void add_child(XmlElement *parent, XmlElement *child);
@@ -31,13 +38,7 @@ static void add_attribute(XmlElement *elem, const char *buffer,
                           const sxmltok_t *name_tok,
                           const sxmltok_t *value_tok);
 
-typedef struct Xdom {
-  XmlElement *root;
-  XmlElement *dom_stack[DOM_STACK_CAPACITY];
-  int stack_ptr;
-} Xdom;
-
-void xdom_push(Xdom *self, XmlElement *elem) {
+static void stack_push(T *self, XmlElement *elem) {
   /*#region*/
   if (self->stack_ptr < DOM_STACK_CAPACITY) {
     self->dom_stack[self->stack_ptr++] = elem;
@@ -48,7 +49,7 @@ void xdom_push(Xdom *self, XmlElement *elem) {
   /*#endregion*/
 }
 
-XmlElement *xdom_pop(Xdom *self) {
+static XmlElement *stack_pop(T *self) {
   /*#region*/
   if (self->stack_ptr > 0) {
     return self->dom_stack[--self->stack_ptr];
@@ -57,7 +58,7 @@ XmlElement *xdom_pop(Xdom *self) {
   /*#endregion*/
 }
 
-XmlElement *xdom_peek(Xdom *self) {
+static XmlElement *stack_peek(T *self) {
   /*#region*/
   return (self->stack_ptr > 0) ? self->dom_stack[self->stack_ptr - 1] : NULL;
   /*#endregion*/
@@ -91,7 +92,8 @@ static XmlElement *create_element(const char *buffer, const sxmltok_t *token) {
     exit(EXIT_FAILURE);
   }
 
-  elem->name = token_to_string(buffer, token);
+  common_string_setter(elem, elem->name, token_to_string(buffer, token),
+                       XDOM_NAME_LENGTH);
   elem->num_attributes = 0;
   elem->num_children = 0;
 
@@ -121,10 +123,13 @@ static void add_attribute(XmlElement *elem, const char *buffer,
                           const sxmltok_t *value_tok) {
   /*#region*/
   if (elem->num_attributes < MAX_ATTRIBUTES_PER_ELEMENT) {
-    elem->attributes[elem->num_attributes].name =
-        token_to_string(buffer, name_tok);
-    elem->attributes[elem->num_attributes].value =
-        token_to_string(buffer, value_tok);
+
+    common_string_setter(elem, elem->attributes[elem->num_attributes].name,
+                         token_to_string(buffer, name_tok),
+                         XDOM_ATTRIBUTE_NAME_LENGTH);
+    common_string_setter(elem, elem->attributes[elem->num_attributes].value,
+                         token_to_string(buffer, value_tok),
+                         XDOM_ATTRIBUTE_VALUE_LENGTH);
     elem->num_attributes++;
   } else {
     fprintf(stderr, "Attribute array overflow for element: %s\n", elem->name);
@@ -136,12 +141,12 @@ static void add_attribute(XmlElement *elem, const char *buffer,
  * Processes tokens to build the DOM tree.
  */
 static void build_dom_tree(const char *buffer, const sxmltok_t tokens[],
-                           UINT num_tokens, Xdom *dom) {
+                           UINT num_tokens, T *dom) {
   /*#region*/
   UINT i;
   for (i = 0; i < num_tokens; i++) {
     const sxmltok_t *token = tokens + i;
-    XmlElement *current_parent = xdom_peek(dom);
+    XmlElement *current_parent = stack_peek(dom);
 
     switch (token->type) {
     case SXML_STARTTAG: {
@@ -166,13 +171,13 @@ static void build_dom_tree(const char *buffer, const sxmltok_t tokens[],
       }
 
       // 4. Push the new element onto the stack to become the current parent
-      xdom_push(dom, new_elem);
+      stack_push(dom, new_elem);
       break;
     }
 
     case SXML_ENDTAG: {
       // The current element is closed. Pop it from the stack.
-      xdom_pop(dom);
+      stack_pop(dom);
       // The new element on top of the stack becomes the active parent.
       break;
     }
@@ -219,19 +224,11 @@ static void free_element(XmlElement *elem) {
   if (!elem)
     return;
 
-  // Free attributes
-  for (UINT i = 0; i < elem->num_attributes; i++) {
-    free(elem->attributes[i].name);
-    free(elem->attributes[i].value);
-  }
-
   // Free children recursively
   for (UINT i = 0; i < elem->num_children; i++) {
     free_element(elem->children[i]);
   }
-
   // Free element name and content
-  free(elem->name);
   free(elem->content);
 
   // Free the element itself
@@ -287,7 +284,7 @@ static void print_element(XmlElement *elem, UINT indent, bool color) {
   /*#endregion*/
 }
 
-void xdom_free(Xdom *self) {
+void xdom_free(T *self) {
   /*#region*/
   if (!self)
     return free_element(self->root);
@@ -295,7 +292,7 @@ void xdom_free(Xdom *self) {
   /*#endregion*/
 }
 
-void xdom_print(Xdom *self, UINT indent, bool color) {
+void xdom_print(T *self, UINT indent, bool color) {
   /*#region*/
   if (!self || !self->root) {
     printf("DOM is empty or invalid.\n");
@@ -305,9 +302,9 @@ void xdom_print(Xdom *self, UINT indent, bool color) {
   /*#endregion*/
 }
 
-Xdom *xdom_parse(char *buffer) {
+T *xdom_new(char *definition) {
   /*#region*/
-  UINT bufferlen = (UINT)strlen(buffer);
+  UINT bufferlen = (UINT)strlen(definition);
   /* Output token table */
   sxmltok_t tokens[128];
 
@@ -315,7 +312,7 @@ Xdom *xdom_parse(char *buffer) {
   sxml_t parser;
   sxml_init(&parser);
 
-  Xdom *dom = (Xdom *)calloc(1, sizeof(Xdom));
+  T *dom = (T *)calloc(1, sizeof(T));
   if (!dom) {
     perror("calloc failed for dom");
     exit(EXIT_FAILURE);
@@ -325,18 +322,18 @@ Xdom *xdom_parse(char *buffer) {
   /* 1. DOM Parsing */
   for (;;) {
     sxmlerr_t err =
-        sxml_parse(&parser, buffer, bufferlen, tokens, COUNT(tokens));
+        sxml_parse(&parser, definition, bufferlen, tokens, COUNT(tokens));
 
     if (err == SXML_SUCCESS) {
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, dom);
+        build_dom_tree(definition, tokens, parser.ntokens, dom);
       }
       break;
     }
 
     switch (err) {
     case SXML_ERROR_TOKENSFULL: {
-      build_dom_tree(buffer, tokens, parser.ntokens, dom);
+      build_dom_tree(definition, tokens, parser.ntokens, dom);
       parser.ntokens = 0;
       break;
     }
@@ -347,7 +344,7 @@ Xdom *xdom_parse(char *buffer) {
               "for XML element/data near byte %d.\n",
               bufferlen, parser.bufferpos);
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, dom);
+        build_dom_tree(definition, tokens, parser.ntokens, dom);
       }
       goto parsing_error;
     }
@@ -357,7 +354,7 @@ Xdom *xdom_parse(char *buffer) {
               "Fatal Error: Invalid XML detected near byte %d. Aborting.\n",
               parser.bufferpos);
       if (parser.ntokens > 0) {
-        build_dom_tree(buffer, tokens, parser.ntokens, dom);
+        build_dom_tree(definition, tokens, parser.ntokens, dom);
       }
       goto parsing_error;
     }
@@ -377,7 +374,7 @@ parsing_error:
   /*#endregion*/
 }
 
-XmlElement *xdom_get_root(Xdom *self) {
+XmlElement *xdom_get_root(T *self) {
   /*#region*/
   return self->root;
   /*#endregion*/

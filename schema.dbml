@@ -1,0 +1,90 @@
+// --- Table: definitions ---
+// Stores the blueprint/template content (XML).
+Table definitions {
+id integer [pk, not null, increment] // Unique ID for the specific XML template content
+name varchar [not null]              // e.g., "Onboarding" (Descriptive name of the workflow type)
+description varchar
+status varchar [not null]           // e.g., "Active", "Deprecated" (Status of the blueprint name/type)
+
+creation_date timestamp [default: 'CURRENT_TIMESTAMP']
+created_by varchar [not null]
+last_modification_date timestamp [default: 'CURRENT_TIMESTAMP']
+last_modified_by varchar [not null]
+}
+
+// --- Table: versions ---
+// Stores named, release-ready versions (e.g., "v1.0.1").
+// This links a specific Definition blueprint content to a unique, stable release identifier.
+Table versions {
+id integer [pk, not null, increment] // Unique ID for this specific release
+name varchar [not null, unique]      // Human-readable release name, e.g., "onboarding-v1.0.0"
+content xml                     // Stores the full XML file content
+
+// Foreign Key linking the Version back to its Definition blueprint content
+fk_definition_id integer [not null]
+number integer [not null] // Sequential number for this version (e.g., 1, 2, 3)
+
+creation_date timestamp [default: 'CURRENT_TIMESTAMP']
+created_by varchar [not null]
+last_modification_date timestamp [default: 'CURRENT_TIMESTAMP']
+last_modified_by varchar [not null]
+}
+
+// --- Table: tokens ---
+Table tokens {
+id integer [pk, not null, increment] // Unique ID for this specific release
+current_node varchar [not null, unique]
+
+// Foreign Key linking the Token back to its process
+fk_process_id integer [not null]
+
+creation_date timestamp [default: 'CURRENT_TIMESTAMP']
+created_by varchar [not null]
+last_modification_date timestamp [default: 'CURRENT_TIMESTAMP']
+last_modified_by varchar [not null]
+}
+
+// --- Table: processes ---
+// Represents a single, running INSTANCE of a workflow.
+Table processes {
+id integer [pk, not null, increment] // Unique ID for the running instance
+
+// Foreign Key linking the instance back to the specific named version it is running
+fk_version_id integer [not null]
+
+instance_status varchar [not null] // e.g., "Running", "Suspended", "Completed"
+
+creation_date timestamp [default: 'CURRENT_TIMESTAMP']
+created_by varchar [not null]
+last_modification_date timestamp [default: 'CURRENT_TIMESTAMP']
+last_modified_by varchar [not null]
+}
+
+// --- Table: events ---
+// Logs all actions and status changes related to a specific PROCESS INSTANCE.
+Table events {
+id integer [pk, not null, increment]
+fk_process_id integer [not null] // Links to the running process instance
+message text [not null]
+type varchar [not null]
+node_id varchar [not null]
+
+creation_date timestamp [default: 'CURRENT_TIMESTAMP']
+created_by varchar [not null]
+last_modification_date timestamp [default: 'CURRENT_TIMESTAMP']
+last_modified_by varchar [not null]
+}
+
+// --- Relationships ---
+
+// 1. Many Versions link to one Definition (Blueprint Content)
+Ref: versions.fk_definition_id > definitions.id [delete: restrict]
+
+// 2. Many Processes (Instances) link to one Version (Named Release)
+Ref: processes.fk_version_id > versions.id [delete: restrict]
+
+// 3. Many Events link to one Process (Instance)
+Ref: events.fk_process_id > processes.id [delete: cascade]
+
+// 4. Many Events link to one Process (Instance)
+Ref: tokens.fk_process_id > processes.id [delete: cascade]
